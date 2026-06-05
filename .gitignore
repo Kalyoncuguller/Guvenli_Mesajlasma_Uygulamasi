@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Streamlit
+.streamlit/secrets.toml
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Logs and local output
+*.log
+dist/
+build/
+
+# Course artifacts not uploaded to the public repository
+project_report/
+presentation/
+screenshots_and_demo/
+group_task_distribution/
+test_data/
+test_and_attack_scenarios/

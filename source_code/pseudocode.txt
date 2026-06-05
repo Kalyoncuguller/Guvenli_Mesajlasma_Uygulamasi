@@ -1,0 +1,133 @@
+Algorithm 1: SEND_SECURE_MESSAGE
+Input: sender_id, receiver_id, plaintext,  sender_private_key, receiver_public_key,  expected_fingerprint
+Output: packet
+
+BEGIN
+    protocol_version <- "1.1"
+    current_fingerprint <- PUBLIC_KEY_FINGERPRINT(receiver_public_key)
+
+    IF expected_fingerprint != NULL AND
+       current_fingerprint != expected_fingerprint THEN
+        RAISE_ERROR("Fingerprint mismatch")
+    END IF
+
+    aes_key <- RANDOM_BYTES(32)
+    mac_key <- RANDOM_BYTES(32)
+    iv <- RANDOM_BYTES(16)
+
+    timestamp <- CURRENT_UTC_TIMESTAMP()
+    message_id <- GENERATE_UUID()
+
+    ciphertext <- AES_CBC_ENCRYPT(plaintext, aes_key, iv)
+
+    mac_input <- BUILD_MAC_INPUT(
+        message_id, sender_id, receiver_id,
+        timestamp, iv, ciphertext
+    )
+    hmac_value <- HMAC_SHA256(mac_key, mac_input)
+
+    session_blob <- CONCAT(aes_key, mac_key)
+    encrypted_session_keys <- RSA_OAEP_ENCRYPT(
+        receiver_public_key, session_blob
+    )
+
+    signature_input <- BUILD_SIGNATURE_INPUT(
+        protocol_version, message_id, sender_id,
+        receiver_id, timestamp, iv,
+        encrypted_session_keys, ciphertext, hmac_value
+    )
+    signature <- RSA_PSS_SIGN(sender_private_key, signature_input)
+
+    packet <- {
+        protocol_version,
+        message_id,
+        sender_id,
+        receiver_id,
+        timestamp,
+        BASE64(iv),
+        BASE64(encrypted_session_keys),
+        BASE64(ciphertext),
+        BASE64(hmac_value),
+        BASE64(signature)
+    }
+
+    RETURN packet
+END
+
+
+Algorithm 2: RECEIVE_SECURE_MESSAGE
+Input: packet,  receiver_private_key, sender_public_key,  expected_receiver_id,  seen_message_ids
+Output: plaintext
+
+BEGIN
+    IF expected_receiver_id != NULL AND
+       packet.receiver_id != expected_receiver_id THEN
+        RAISE_ERROR("Receiver mismatch")
+    END IF
+
+    VALIDATE_TIMESTAMP(packet.timestamp)
+
+    IF seen_message_ids != NULL AND
+       packet.message_id IN seen_message_ids THEN
+        RAISE_ERROR("Replay detected")
+    END IF
+
+    iv <- BASE64_DECODE(packet.iv)
+    encrypted_session_keys <- BASE64_DECODE(packet.encrypted_session_keys)
+    ciphertext <- BASE64_DECODE(packet.ciphertext)
+    incoming_hmac <- BASE64_DECODE(packet.hmac_value)
+    signature <- BASE64_DECODE(packet.signature)
+
+    signature_input <- BUILD_SIGNATURE_INPUT(
+        packet.protocol_version,
+        packet.message_id,
+        packet.sender_id,
+        packet.receiver_id,
+        packet.timestamp,
+        iv,
+        encrypted_session_keys,
+        ciphertext,
+        incoming_hmac
+    )
+
+    IF NOT RSA_PSS_VERIFY(sender_public_key, signature_input, signature) THEN
+        RAISE_ERROR("Invalid signature")
+    END IF
+
+    session_blob <- RSA_OAEP_DECRYPT(
+        receiver_private_key, encrypted_session_keys
+    )
+    aes_key <- FIRST_32_BYTES(session_blob)
+    mac_key <- LAST_32_BYTES(session_blob)
+
+    mac_input <- BUILD_MAC_INPUT(
+        packet.message_id,
+        packet.sender_id,
+        packet.receiver_id,
+        packet.timestamp,
+        iv,
+        ciphertext
+    )
+    calculated_hmac <- HMAC_SHA256(mac_key, mac_input)
+
+    IF incoming_hmac != calculated_hmac THEN
+        RAISE_ERROR("HMAC verification failed")
+    END IF
+
+    IF seen_message_ids != NULL THEN
+        ADD packet.message_id TO seen_message_ids
+    END IF
+
+    plaintext <- AES_CBC_DECRYPT(ciphertext, aes_key, iv)
+    RETURN plaintext
+END
+
+
+Algorithm 3: GENERATE_RSA_KEY_PAIR
+Input:  key_size
+Output: private_key, public_key
+
+BEGIN
+    (private_key, public_key) <- RSA_KEYGEN(key_size)
+    RETURN (private_key, public_key)
+END
